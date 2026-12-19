@@ -1,0 +1,46 @@
+# Файл нестандартного имени, поэтому он указывается явно:
+#   Сборка:  docker compose -f docker-compose-desktop.yaml build
+#   Тесты:   docker compose -f docker-compose-desktop.yaml build test
+#   Запуск:  docker compose -f docker-compose-desktop.yaml up   (из графической сессии Linux)
+# Вместо -f можно задать переменную окружения COMPOSE_FILE=docker-compose-desktop.yaml.
+#
+# Для доступа к экрану X11 контейнеру нужны сокет X-сервера и файл авторизации.
+# DISPLAY и XAUTHORITY берутся из окружения запускающей оболочки; если они там
+# не заданы, укажите их в файле .env рядом с этим файлом.
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    image: kllr
+    init: true
+    environment:
+      DISPLAY: ${DISPLAY:?DISPLAY не задана - запустите из графической сессии}
+      QT_QPA_PLATFORM: xcb
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:ro
+      - ${XAUTHORITY:?XAUTHORITY не задана - укажите путь к файлу авторизации X11}:/root/.Xauthority:ro
+      # Конфиг приложения — ~/.config/kllr внутри контейнера (ADR-0003). Именованный том
+      # выбран вместо каталога репозитория, чтобы ключи из конфига не попали в git.
+      # Сохраняется при пересборке образа и при `down`; удаляется только `down --volumes`.
+      - kllr-config:/root/.config/kllr
+      # Клоны репозиториев пользователя — папка repos в домашнем каталоге контейнера
+      # (UC-0010, ADR-0005). Отдельный том, чтобы резервная копия конфига оставалась
+      # маленькой. Сохраняется так же, как kllr-config.
+      - kllr-repos:/root/repos
+    # Для QML на видеокарте раскомментируйте блок devices:
+    # devices:
+    #   - /dev/dri:/dev/dri
+
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+      target: test
+    profiles:
+      - test
+
+volumes:
+  kllr-config:
+  kllr-repos:

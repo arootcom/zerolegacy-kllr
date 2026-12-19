@@ -1,0 +1,59 @@
+# syntax=docker/dockerfile:1
+
+# --- build: компиляция приложения (Go + заголовки Qt 6 и терминала) ---
+FROM golang:1.27-trixie AS build
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        g++ pkg-config qt6-base-dev qt6-declarative-dev \
+        libqtermwidget-dev libutf8proc-dev \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=1 go build -ldflags "-s -w" -o /out/kllr ./cmd/app
+
+# --- test: unit-тесты бизнес-логики (Qt для них не нужен) ---
+FROM build AS test
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    go test ./internal/domain/... ./internal/usecase/... ./internal/infrastructure/...
+
+# --- runtime: запуск приложения (библиотеки Qt 6 и терминала, инструменты терминала) ---
+FROM debian:13-slim AS runtime
+# Последняя строка списка — инструменты для терминала приложения (UC-0009): ps входит
+# в пакет procps, bash-completion дописывает по Tab подкоманды и опции команд.
+# git зависит от perl, поэтому добавляет к образу около 100 МБ.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        libqt6core6t64 libqt6gui6 libqt6widgets6 \
+        libqt6qml6 libqt6quick6 \
+        qml6-module-qtqml qml6-module-qtquick \
+        qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-window \
+        qt6-qpa-plugins fonts-noto-core fonts-dejavu-core ca-certificates \
+        libqtermwidget6-2 qtermwidget-data \
+        git vim less procps bash-completion \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/kllr /usr/local/bin/kllr
+# Терминал приложения (UC-0009): цветовая схема под тему приложения, цветное приглашение
+# оболочки — пользователь и хост зелёным, каталог синим — и дополнение по Tab.
+COPY internal/ui/qtermwidget/terminal.colorscheme /usr/share/kllr/terminal.colorscheme
+RUN cat >> /root/.bashrc <<'EOF'
+
+PS1='${debian_chroot:+($debian_chroot)}\[\e[01;32m\]\u@\h\[\e[00m\]:\[\e[01;34m\]\w\[\e[00m\]\$ '
+alias ls='ls --color=auto'
+# Дополнение по Tab для подкоманд и опций команд (git, apt, ...). Пакет bash-completion
+# подключает свои сценарии только входной оболочке, через /etc/profile, а терминал
+# приложения запускает обычную, поэтому загрузка перенесена сюда, как советует Debian.
+if ! shopt -oq posix; then
+  if [ -f /usr/share/bash-completion/bash_completion ]; then
+    . /usr/share/bash-completion/bash_completion
+  elif [ -f /etc/bash_completion ]; then
+    . /etc/bash_completion
+  fi
+fi
+EOF
+ENV QT_QPA_PLATFORM=xcb LANG=C.UTF-8
+CMD ["kllr"]

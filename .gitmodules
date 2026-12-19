@@ -1,0 +1,4 @@
+[submodule "external/zerolegacy-core"]
+	path = external/zerolegacy-core
+	url = git@github.com:arootcom/zerolegacy-core.git
+	branch = stable
